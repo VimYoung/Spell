@@ -89,6 +89,11 @@ macro_rules! generate_widgets {
                         self.way.open_popup::<T>(popup_conf)
                     }
 
+                    /// Adds an action to be executed like fetching data, updating some values etc.
+                    pub fn perform_action(&mut self, action: $crate::Action) {
+                        self.way.perform_action(action);
+                    }
+
                     pub fn parts(self) -> ($slint_win, SpellWin) {
                         let [<$slint_win Spell>] { ui, way } = self;
                         (ui, way)

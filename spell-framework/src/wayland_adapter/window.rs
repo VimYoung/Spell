@@ -1,5 +1,5 @@
 use crate::{
-    PopupSlint, SpellAssociatedNew,
+    Action, PopupSlint, SpellAssociatedNew,
     configure::{Dimension, HomeHandle, PopupConf, WindowConf, set_up_tracing},
     slint_adapter::{ADAPTERS, SpellLayerShell, SpellSkiaWinAdapter},
     wayland_adapter::{
@@ -81,6 +81,7 @@ pub struct SpellWin {
     adapter: Option<Rc<SpellSkiaWinAdapter>>,
     loop_handle: LoopHandle<'static, SpellWin>,
     signal: LoopSignal,
+    pub(crate) actions: Vec<Action>,
     /// UnixListener storing remote instructions from CLI.
     pub ipc_listener: Option<UnixListener>,
     /// Name of widget's layer.
@@ -153,6 +154,7 @@ impl SpellWin {
             adapter: None,
             loop_handle: event_loop.handle(),
             signal: event_loop.get_signal(),
+            actions: Vec::new(),
             ipc_listener: None,
             queue: qh.clone(),
             buffer: None,
@@ -532,6 +534,11 @@ impl SpellWin {
     pub fn close_popup(&mut self, id: u32) {
         self.popup_manager.close_popup(&id);
     }
+
+    /// Adds an action to be executed like fetching data, updating some values etc.
+    pub fn perform_action(&mut self, action: Action) {
+        self.actions.push(action);
+    }
 }
 
 // delegates compositor, xdg_shell, xdg_popup, output, shm, seat, keyboard, pointer
@@ -658,5 +665,13 @@ impl WinHandle {
             win.close_popup(id);
         });
         self.1.wakeup();
+    }
+
+    /// Internally calls [`crate::wayland_adapter::SpellWin::perform_action`].
+    pub fn perform_action(&self, action: Action) {
+        self.0.insert_idle(move |win| {
+            win.perform_action(action);
+        });
+        self.1.wakeup(); // important to wake to exhaust this list
     }
 }

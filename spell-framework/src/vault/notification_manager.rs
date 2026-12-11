@@ -110,7 +110,7 @@ pub(crate) struct NotificationHandler {
     pub(crate) notifications: Vec<Notification>,
 }
 
-#[interface(name = "org.freedesktop.Notifications", proxy(gen_blocking = false,))]
+#[interface(name = "org.freedesktop.Notifications")]
 impl NotificationHandler {
     async fn get_capabilities(&self) -> Result<Vec<String>, BusError> {
         info!("capabilities called");

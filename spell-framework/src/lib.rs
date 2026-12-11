@@ -11,7 +11,6 @@ mod configure;
 #[cfg(docsrs)]
 mod dummy_skia_docs;
 mod event_macros;
-pub mod forge;
 #[cfg(feature = "i-slint-renderer-skia")]
 #[cfg(not(docsrs))]
 #[doc(hidden)]
@@ -52,7 +51,8 @@ pub mod layer_properties {
 /// Components of this module are not be used by end user directly. This module contains
 /// certain reexports used by public facing macros like [cast_spell] and [generate_widgets]
 /// internally.
-/// TODO: Macro internal needs to be scraped
+//
+//  TODO: Macro internal needs to be scraped
 pub mod macro_internal {
     pub use paste::paste;
     pub use smithay_client_toolkit::reexports::calloop::{
@@ -67,13 +67,13 @@ use smithay_client_toolkit::{
     },
     shell::xdg::popup::Popup,
 };
-use std::{collections::HashMap, error::Error, os::fd::OwnedFd};
+use std::{error::Error, os::fd::OwnedFd};
 use tracing::{Level, span, trace, warn};
 
 use crate::{
     configure::PopupCore,
     slint_adapter::SpellSkiaWinAdapter,
-    vault::{IpcEvent, NotiError, NotifyEvent, Observer, WifiEvent, set_ipc, set_notification},
+    vault::{Registry, set_ipc, set_notification},
     wayland_adapter::SpellWin,
 };
 
@@ -92,6 +92,7 @@ pub trait SpellAssociatedNew: std::fmt::Debug {
         span!(Level::INFO, "unnamed-widget")
     }
 
+    // TODO: probably redundent in nature.
     /// Retrive the loophandle;
     fn get_handle(&self) -> Option<LoopHandle<'static, SpellWin>> {
         return None;
@@ -127,8 +128,8 @@ pub trait PopupSlint {
     fn adapter(&self) -> &std::rc::Rc<SpellSkiaWinAdapter>;
 }
 
-/// event loop function internally used by [`cast_spell`] for single widget setups.
-/// Not to be used by end user,
+/// event loop function internally used by [`cast_spell`] for initiating screen locks.
+/// Not to be used by end user.
 pub fn cast_spell_lock<S: SpellAssociatedNew>(mut waywindow: S) -> Result<(), Box<dyn Error>> {
     let span = waywindow.get_span();
     let _gaurd = span.enter();
@@ -140,39 +141,32 @@ pub fn cast_spell_lock<S: SpellAssociatedNew>(mut waywindow: S) -> Result<(), Bo
 }
 
 #[derive(Default)]
-pub struct Registry {
-    ipc_listeners: HashMap<
-        String,
-        Box<dyn Observer<IpcEvent, ResultOutput = String, ErrorOutput = Box<dyn Error>>>,
-    >,
-    wifi_listeners:
-        Vec<Box<dyn Observer<WifiEvent, ResultOutput = (), ErrorOutput = Box<dyn Error>>>>,
-    notification_center: Option<(
-        String,
-        Box<dyn Observer<NotifyEvent, ResultOutput = (), ErrorOutput = NotiError>>,
-    )>,
-}
+struct ActionHandler {}
 
-impl Registry {
-    pub fn add_ipc_listener(
-        &mut self,
-        name: String,
-        listener: Box<dyn Observer<IpcEvent, ResultOutput = String, ErrorOutput = Box<dyn Error>>>,
-    ) {
-        self.ipc_listeners.insert(name, listener);
-    }
-
-    pub fn add_noti(
-        &mut self,
-        name: String,
-        nc: Box<dyn Observer<NotifyEvent, ResultOutput = (), ErrorOutput = NotiError>>,
-    ) {
-        self.notification_center = Some((name, nc));
+impl ActionHandler {
+    fn process_action(&self, action: Action) {
+        match action {
+            Action::NotificationMessage => todo!(),
+        }
     }
 }
 
 struct MasterEventLoop {
-    windows: Vec<Box<dyn SpellAssociatedNew>>,
+    windows: Vec<SpellWin>,
+    message_handler: ActionHandler,
+}
+
+impl MasterEventLoop {
+    fn new(windows: Vec<SpellWin>) -> Self {
+        MasterEventLoop {
+            windows,
+            message_handler: ActionHandler::default(),
+        }
+    }
+}
+
+pub enum Action {
+    NotificationMessage,
 }
 
 /// event loop function internally used by [`cast_spell`] for multiple widget setups.
@@ -215,12 +209,17 @@ pub fn cast_spells_new(
                 smithay_client_toolkit::reexports::calloop::Interest::READ,
                 Mode::Level,
             ),
-            move |_, _, shared_data: &mut Vec<Box<dyn SpellAssociatedNew>>| {
+            move |_, _, shared_data: &mut MasterEventLoop| {
                 span.in_scope(|| {
-                    if let Err(error) = shared_data[id].on_call() {
+                    if let Err(error) = shared_data.windows[id].on_call() {
                         warn!("Error executing dispatch: {}", error);
                     };
                 });
+
+                // Flushing action messages.
+                for message in shared_data.windows[id].actions.drain(..) {
+                    shared_data.message_handler.process_action(message);
+                }
                 Ok(PostAction::Continue)
             },
         );
@@ -236,11 +235,8 @@ pub fn cast_spells_new(
         }
     }
 
-    let mut wins: Vec<Box<dyn SpellAssociatedNew>> = windows
-        .into_iter()
-        .map(|x| Box::new(x) as Box<dyn SpellAssociatedNew>)
-        .collect();
-    event_loop.run(None, &mut wins, |_| {})?;
+    let mut master_event_loop = MasterEventLoop::new(windows);
+    event_loop.run(None, &mut master_event_loop, |_| {})?;
     Ok(())
 }
 
@@ -267,5 +263,3 @@ pub fn cast_spells_new(
 // cast spell macro should be having following values.
 // 1. Disable log: should disable setting subscriber, generally for the project to use or for
 // someone to set their own.
-// 2. forge: provide a forge instance to run independently.
-// Build a consistent error type to deal with CLI, dbus and window creation errors

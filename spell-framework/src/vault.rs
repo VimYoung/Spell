@@ -18,7 +18,9 @@ pub(crate) use notification_manager::set_notification;
 pub use notification_manager::{NotiError, NotifyEvent};
 pub use rust_fuzzy_search::fuzzy_search_best_n;
 use std::{
+    collections::HashMap,
     env,
+    error::Error,
     ffi::OsStr,
     path::{Component, Path, PathBuf},
     sync::OnceLock,
@@ -36,6 +38,42 @@ pub trait Observer<A> {
     fn process_message(&self, event: A) -> Result<Self::ResultOutput, Self::ErrorOutput>;
 }
 
+/// Registry is the struct which stores all the listeners for a particular service
+/// defined in [`vault`]. It is used to manually subscriber an [`Observer`]
+/// trait implementation to concerned service.
+#[derive(Default)]
+pub struct Registry {
+    pub(crate) ipc_listeners: HashMap<
+        String,
+        Box<dyn Observer<IpcEvent, ResultOutput = String, ErrorOutput = Box<dyn Error>>>,
+    >,
+    pub(crate) wifi_listeners:
+        Vec<Box<dyn Observer<WifiEvent, ResultOutput = (), ErrorOutput = Box<dyn Error>>>>,
+    pub(crate) notification_center: Option<(
+        String,
+        Box<dyn Observer<NotifyEvent, ResultOutput = (), ErrorOutput = NotiError>>,
+    )>,
+}
+
+impl Registry {
+    /// Used to add widgets which have an active IPC event observer implementation.
+    pub fn add_ipc_listener(
+        &mut self,
+        name: String,
+        listener: Box<dyn Observer<IpcEvent, ResultOutput = String, ErrorOutput = Box<dyn Error>>>,
+    ) {
+        self.ipc_listeners.insert(name, listener);
+    }
+
+    /// Used to add widgets which have an active Notification event observer implementation.
+    pub fn add_noti(
+        &mut self,
+        name: String,
+        nc: Box<dyn Observer<NotifyEvent, ResultOutput = (), ErrorOutput = NotiError>>,
+    ) {
+        self.notification_center = Some((name, nc));
+    }
+}
 /// This public static is only set when a notification server instance is passed in
 /// [`cast_spell`](crate::cast_spell).
 /// It is created to maintain the compliance with freedesktop's desktop notification
