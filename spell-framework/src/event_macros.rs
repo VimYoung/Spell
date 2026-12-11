@@ -112,7 +112,6 @@ macro_rules! cast_spell {
     // Single Window
     (
         $win:expr
-        $(, notification: $noti:expr)?
         $(, registry: $regis:expr)?
         $(,)?
     ) => {{
@@ -122,13 +121,6 @@ macro_rules! cast_spell {
 
         #[allow(unused_mut)]
         let mut registry = None;
-
-        $(
-            let (ui_noti, mut way_noti) = $noti.parts();
-            $crate::cast_spell!(@notification &way_noti, ui_noti);
-            windows.push(Box::new(way_noti) as Box<dyn $crate::SpellAssociatedNew>);
-            windows.push(way_noti);
-        )?
 
         $(
             registry = Some($regis);
@@ -141,49 +133,43 @@ macro_rules! cast_spell {
     (
         windows: [ $($entry:tt),+ $(,)? ]
         $(, notification: $noti:expr)?
+        $(, registry: $regis:expr)?
         $(,)?
     ) => {{
         let mut windows = Vec::new();
         let mut _ui_handles: Vec<Box<dyn std::any::Any>> = Vec::new();
+
+        #[allow(unused_mut)]
+        let mut registry = None;
+
         $(
-            let (ui_noti, mut way_noti) = $noti.parts();
-            $crate::cast_spell!(@notification &way_noti, ui_noti);
-            windows.push(way_noti);
+            registry = Some($regis);
         )?
         $(
-            let (ui, mut way) = $crate::cast_spell!(@handle_entry $entry);
+            let (ui, mut way) = $entry.parts();
             _ui_handles.push(Box::new(ui));
             windows.push(way);
         )+
-        $crate::cast_spells_new(windows)
+        $crate::cast_spells_new(windows, registry)
     }};
 
     (
         notification: $noti:expr
         $(,)?
     ) => {{
-        // let (ui, mut way) = $win.parts();
         let mut windows = Vec::new();
+        let mut registry = $crate::Registry::default();
+
         let (ui_noti, mut way_noti) = $noti.parts();
-        $crate::cast_spell!(@notification &way_noti, ui_noti);
-        windows.push(Box::new(way_noti) as Box<dyn $crate::SpellAssociatedNew>);
-        $crate::cast_spells_new(windows)
-        // $crate::cast_spell!(@run x)
+
+        registry.add_noti(way_noti.layer_name.clone(), Box::new(ui_noti) as Box<dyn Observer<NotifyEvent, ResultOutput = (), ErrorOutput = NotiError>>);
+
+        windows.push(way_noti);
+        $crate::cast_spells_new(windows, Some(registry))
     }};
-
-    // Notification Logic
-    (@notification $noti:expr, $ui_noti: expr) => {
-        // runs ONCE
-        $crate::vault::set_notification($noti, Box::new($ui_noti)as Box<dyn $crate::vault::NotificationManager>)?
-        // let _notification = &$noti;
-    };
-
-    (@run $way:expr) => {
-        $crate::cast_spell_lock($way)
-    };
 
     // SpellLock Locking
     (lock: $lock:expr) => {
-        $crate::cast_spell!(@run $lock)
+        $crate::cast_spell_lock($lock)
     };
 }

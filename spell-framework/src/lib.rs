@@ -54,7 +54,6 @@ pub mod layer_properties {
 /// internally.
 /// TODO: Macro internal needs to be scraped
 pub mod macro_internal {
-    pub use crate::vault::set_notification;
     pub use paste::paste;
     pub use smithay_client_toolkit::reexports::calloop::{
         Interest, Mode, PostAction, generic::Generic,
@@ -63,44 +62,20 @@ pub mod macro_internal {
 }
 use smithay_client_toolkit::{
     reexports::{
-        calloop::{
-            EventLoop, Interest, LoopHandle, Mode,
-            PostAction::{self, Continue},
-            generic::Generic,
-        },
+        calloop::{EventLoop, LoopHandle, Mode, PostAction, generic::Generic},
         client::{QueueHandle, protocol::wl_surface::WlSurface},
     },
     shell::xdg::popup::Popup,
 };
-use std::{
-    collections::HashMap,
-    error::Error,
-    io::Write,
-    os::{fd::OwnedFd, unix::net::UnixListener},
-    rc::Rc,
-};
+use std::{collections::HashMap, error::Error, os::fd::OwnedFd};
 use tracing::{Level, span, trace, warn};
 
 use crate::{
     configure::PopupCore,
     slint_adapter::SpellSkiaWinAdapter,
-    vault::{DbusSignalEvent, IpcEvent, Observer, WifiEvent},
+    vault::{IpcEvent, NotiError, NotifyEvent, Observer, WifiEvent, set_ipc, set_notification},
     wayland_adapter::SpellWin,
 };
-
-/// This trait is implemented upon slint generated windows to enable IPC handling
-pub trait IpcController {
-    /// On calling `spell-cli -l layer_name look
-    /// var_name`, the cli calls `get_type` method of the trait with `var_name` as input.
-    fn get_type(&self, key: &str) -> String;
-    /// It is called on `spell-cli -l layer_name update key value`. `as_any` is for syncing the changes
-    /// internally for now and need not be implemented by the end user.
-    fn change_val(&self, key: &str, val: &str);
-
-    /// This method is invoked is neither update nor look is called. Can be used to perform custom
-    /// operations.
-    fn custom_command(&self, _command: &str) {}
-}
 
 /// This is an internal trait implemented by objects generated from [`generate_widgets`].
 /// It helps in running every SpellWidget (like [SpellWin](`wayland_adapter::SpellWin`),
@@ -174,7 +149,7 @@ pub struct Registry {
         Vec<Box<dyn Observer<WifiEvent, ResultOutput = (), ErrorOutput = Box<dyn Error>>>>,
     notification_center: Option<(
         String,
-        Box<dyn Observer<DbusSignalEvent, ResultOutput = (), ErrorOutput = Box<dyn Error>>>,
+        Box<dyn Observer<NotifyEvent, ResultOutput = (), ErrorOutput = NotiError>>,
     )>,
 }
 
@@ -185,6 +160,14 @@ impl Registry {
         listener: Box<dyn Observer<IpcEvent, ResultOutput = String, ErrorOutput = Box<dyn Error>>>,
     ) {
         self.ipc_listeners.insert(name, listener);
+    }
+
+    pub fn add_noti(
+        &mut self,
+        name: String,
+        nc: Box<dyn Observer<NotifyEvent, ResultOutput = (), ErrorOutput = NotiError>>,
+    ) {
+        self.notification_center = Some((name, nc));
     }
 }
 
@@ -199,7 +182,7 @@ pub fn cast_spells_new(
     registry: Option<Registry>,
 ) -> Result<(), Box<dyn Error>> {
     let Registry {
-        mut ipc_listeners,
+        ipc_listeners,
         wifi_listeners,
         notification_center,
     } = registry.unwrap_or_default();
@@ -207,89 +190,19 @@ pub fn cast_spells_new(
     let mut event_loop = EventLoop::try_new().unwrap();
     let handle = event_loop.handle();
 
-    // Setting the IPC capabilities
-    for win in windows.iter_mut() {
-        let ui_ipc = if ipc_listeners.contains_key(win.layer_name.as_str()) {
-            ipc_listeners.remove(win.layer_name.as_str())
+    // Setting Concerned IPC handles.
+    set_ipc(&mut windows, ipc_listeners)?;
+
+    // Setting Notification
+    if let Some((notification_widget_name, ui_noti)) = notification_center {
+        if let Some(index) = windows
+            .iter()
+            .position(|x| x.layer_name == notification_widget_name)
+        {
+            set_notification(&windows[index], ui_noti)?;
         } else {
-            None
-        };
-
-        let socket_path = format!("/tmp/{}_ipc.sock", win.layer_name);
-        let _ = std::fs::remove_file(&socket_path);
-
-        let listener = std::os::unix::net::UnixListener::bind(&socket_path)?;
-        let listener_clone = listener.try_clone().unwrap();
-
-        listener.set_nonblocking(true)?;
-        win.ipc_listener = Some(listener_clone);
-
-        let _ = win.get_handler().0.insert_source(
-            Generic::new(listener, Interest::READ, Mode::Level),
-            move |_, _, data| {
-                loop {
-                    match data.ipc_listener.as_ref().unwrap().accept() {
-                        Ok((mut stream, _addr)) => {
-                            let mut request = String::new();
-
-                            if let Err(_) = std::io::Read::read_to_string(&mut stream, &mut request)
-                            {
-                                warn!("Couldn't read CLI stream");
-                            }
-
-                            let (operation, command_args) =
-                                request.split_once(" ").unwrap_or((request.trim(), ""));
-                            let (command, args) = command_args
-                                .split_once(" ")
-                                .unwrap_or((command_args.trim(), ""));
-
-                            match operation {
-                                "hide" => data.hide(),
-                                "show" => data.show_again(),
-                                _ => {
-                                    if let Some(ui_ipc) = ui_ipc.as_ref() {
-                                        match operation {
-                                            "update" => {
-                                                let _ =
-                                                    ui_ipc.process_message(IpcEvent::ChangeVal {
-                                                        key: command.to_string(),
-                                                        val: args.to_string(),
-                                                    });
-                                            }
-                                            "look" => {
-                                                if let Ok(return_value) =
-                                                    ui_ipc.process_message(IpcEvent::GetType {
-                                                        key: command.to_string(),
-                                                    })
-                                                    && let Err(_) =
-                                                        stream.write_all(return_value.as_bytes())
-                                                {
-                                                    warn!("Couldn't send back return type");
-                                                }
-                                            }
-                                            comm => {
-                                                let _ = ui_ipc.process_message(
-                                                    IpcEvent::CustomCommand {
-                                                        command: comm.to_string(),
-                                                    },
-                                                );
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
-                        Err(e) => {
-                            warn!("Error Reading Socket: {e}");
-                            break;
-                        }
-                    }
-                }
-
-                Ok(Continue)
-            },
-        );
+            warn!("Notification can't be set as given layer name widget is not given in windows");
+        }
     }
 
     // Setting the UI eventloop calls in the master event loop.
@@ -331,6 +244,9 @@ pub fn cast_spells_new(
     Ok(())
 }
 
+// TODO: Update the cast spell documentation to remove IpcControler and mention
+// the new registry API.
+//
 // TODO: Various functions can be sufficed with pub(super) and not pub(crate), reevaluate every
 // function.
 // TODO: make the converter back to non mut reference if possible.

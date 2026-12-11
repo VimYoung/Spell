@@ -9,10 +9,13 @@
 //!
 //! Current it provides three main functionalities, namely notification management
 //! interface via [`NotificationManager`]
+
 use crate::vault::application::desktop_entry_extracter;
 pub use ipc::IpcEvent;
+pub(crate) use ipc::set_ipc;
 pub use mpris;
-pub use notification_manager::set_notification;
+pub(crate) use notification_manager::set_notification;
+pub use notification_manager::{NotiError, NotifyEvent};
 pub use rust_fuzzy_search::fuzzy_search_best_n;
 use std::{
     env,
@@ -140,16 +143,6 @@ pub enum CloseReason {
     ByCall = 3,
     /// Undefined/reserved reasons
     Undefined = 4,
-}
-
-/// Error type used by [`NotificationManager`].
-#[derive(Debug)]
-pub enum NotiError {
-    /// Returned when a new notification can't be handled by the custom implementation.
-    MessageUnprocessed,
-    /// Returned when a message close request has been failed and the notification
-    /// is not closed.
-    MessageCloseFailed,
 }
 
 /// Object representing a notification.

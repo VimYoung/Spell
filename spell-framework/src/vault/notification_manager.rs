@@ -1,7 +1,7 @@
 use crate::{
     vault::{
         BlockingNotification, DbusSignalEvent, Hint, NOTIFICATION_EVENT, Notification,
-        NotificationManager, Timeout, Urgency,
+        NotificationManager, Observer, Timeout, Urgency,
     },
     wayland_adapter::SpellWin,
 };
@@ -10,11 +10,19 @@ use std::{cmp::Ordering, collections::HashMap};
 use tracing::{info, warn};
 use zbus::{fdo::Error as BusError, interface, object_server::SignalEmitter, zvariant::Value};
 
-/// It is an internal function used in the expansion of [`cast_spell`](crate::cast_spell) macro
-/// if the macro has a notification instance to run.
-pub fn set_notification(
+/// Error type used by [`NotificationManager`].
+#[derive(Debug)]
+pub enum NotiError {
+    /// Returned when a new notification can't be handled by the custom implementation.
+    MessageUnprocessed,
+    /// Returned when a message close request has been failed and the notification
+    /// is not closed.
+    MessageCloseFailed,
+}
+
+pub(crate) fn set_notification(
     win: &SpellWin,
-    ui: Box<dyn NotificationManager>,
+    ui: Box<dyn Observer<NotifyEvent, ResultOutput = (), ErrorOutput = NotiError>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (sender, rx) = channel::channel::<NotifyEvent>();
     let (tx, dbus_rx) = tokio::sync::mpsc::unbounded_channel::<DbusSignalEvent>();
@@ -36,24 +44,17 @@ pub fn set_notification(
     win.get_handler()
         .0
         .insert_source(rx, move |event, _, _| match event {
-            channel::Event::Msg(msg) => match msg {
-                NotifyEvent::Noti(notification) => {
-                    if let Err(err) = ui.new_notification(notification) {
-                        warn!("{:?}", err);
-                    }
+            channel::Event::Msg(msg) => {
+                if let Err(err) = ui.process_message(msg) {
+                    warn!("Error processing notification event: {err:?}");
                 }
-                NotifyEvent::NotificationClosed(id) => {
-                    if let Err(err) = ui.close_notification(id) {
-                        warn!(" Error closing notification with id {} : {:?}", id, err);
-                    }
-                }
-            },
+            }
             channel::Event::Closed => info!("Notification Channel to async thread is closed!"),
         })?;
     Ok(())
 }
 
-pub(crate) enum NotifyEvent {
+pub enum NotifyEvent {
     Noti(Notification),
     NotificationClosed(u32),
 }
