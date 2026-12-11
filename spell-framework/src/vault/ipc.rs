@@ -13,7 +13,7 @@ pub enum IpcEvent {
     CustomCommand { command: String },
 }
 
-pub fn set_ipc(
+pub(crate) fn set_ipc(
     windows: &mut Vec<SpellWin>,
     mut ipc_listeners: HashMap<
         String,

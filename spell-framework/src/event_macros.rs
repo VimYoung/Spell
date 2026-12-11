@@ -163,7 +163,7 @@ macro_rules! cast_spell {
         $(,)?
     ) => {{
         let mut windows = Vec::new();
-        let mut registry = $crate::Registry::default();
+        let mut registry = $crate::vault::Registry::default();
 
         let (ui_noti, mut way_noti) = $noti.parts();
 

@@ -68,12 +68,17 @@ use smithay_client_toolkit::{
     shell::xdg::popup::Popup,
 };
 use std::{error::Error, os::fd::OwnedFd};
+use tokio::sync::mpsc::UnboundedSender;
 use tracing::{Level, span, trace, warn};
 
 use crate::{
     configure::PopupCore,
     slint_adapter::SpellSkiaWinAdapter,
-    vault::{Registry, set_ipc, set_notification},
+    vault::{
+        Registry,
+        ipc::set_ipc,
+        notification::{DbusSignalEvent, NotificationAction, set_notification},
+    },
     wayland_adapter::SpellWin,
 };
 
@@ -140,13 +145,45 @@ pub fn cast_spell_lock<S: SpellAssociatedNew>(mut waywindow: S) -> Result<(), Bo
     Ok(())
 }
 
-#[derive(Default)]
-struct ActionHandler {}
+struct ActionHandler {
+    noti_tx: Option<UnboundedSender<DbusSignalEvent>>,
+}
 
 impl ActionHandler {
+    fn new(noti_tx: Option<UnboundedSender<DbusSignalEvent>>) -> Self {
+        ActionHandler { noti_tx }
+    }
+
     fn process_action(&self, action: Action) {
         match action {
-            Action::NotificationMessage => todo!(),
+            Action::NotificationMessage(msg) => match msg {
+                NotificationAction::CallClose { id, reason } => {
+                    if let Some(tx) = self.noti_tx.as_ref() {
+                        if let Err(err) = tx.send(DbusSignalEvent::NotificationClosed {
+                            id,
+                            reason: reason as u32,
+                        }) {
+                            warn!("Error in closing notification: {err}");
+                        }
+                    } else {
+                        warn!(
+                            "Can't send close message if no active spell notification center running alongside"
+                        );
+                    }
+                }
+                NotificationAction::ActionInvoked { id, action_key } => {
+                    if let Some(tx) = self.noti_tx.as_ref() {
+                        if let Err(err) = tx.send(DbusSignalEvent::ActionInvoked { id, action_key })
+                        {
+                            warn!("Error in invoking action: {err}");
+                        }
+                    } else {
+                        warn!(
+                            "Can't send action message if no active spell notification center running alongside"
+                        );
+                    }
+                }
+            },
         }
     }
 }
@@ -157,16 +194,16 @@ struct MasterEventLoop {
 }
 
 impl MasterEventLoop {
-    fn new(windows: Vec<SpellWin>) -> Self {
+    fn new(windows: Vec<SpellWin>, noti_tx: Option<UnboundedSender<DbusSignalEvent>>) -> Self {
         MasterEventLoop {
             windows,
-            message_handler: ActionHandler::default(),
+            message_handler: ActionHandler::new(noti_tx),
         }
     }
 }
 
 pub enum Action {
-    NotificationMessage,
+    NotificationMessage(NotificationAction),
 }
 
 /// event loop function internally used by [`cast_spell`] for multiple widget setups.
@@ -188,12 +225,13 @@ pub fn cast_spells_new(
     set_ipc(&mut windows, ipc_listeners)?;
 
     // Setting Notification
+    let mut noti_tx = None;
     if let Some((notification_widget_name, ui_noti)) = notification_center {
         if let Some(index) = windows
             .iter()
             .position(|x| x.layer_name == notification_widget_name)
         {
-            set_notification(&windows[index], ui_noti)?;
+            noti_tx = Some(set_notification(&windows[index], ui_noti)?);
         } else {
             warn!("Notification can't be set as given layer name widget is not given in windows");
         }
@@ -235,7 +273,7 @@ pub fn cast_spells_new(
         }
     }
 
-    let mut master_event_loop = MasterEventLoop::new(windows);
+    let mut master_event_loop = MasterEventLoop::new(windows, noti_tx);
     event_loop.run(None, &mut master_event_loop, |_| {})?;
     Ok(())
 }
