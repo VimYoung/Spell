@@ -52,6 +52,7 @@ pub mod layer_properties {
 /// Components of this module are not be used by end user directly. This module contains
 /// certain reexports used by public facing macros like [cast_spell] and [generate_widgets]
 /// internally.
+/// TODO: Macro internal needs to be scraped
 pub mod macro_internal {
     pub use crate::vault::set_notification;
     pub use paste::paste;
@@ -62,15 +63,30 @@ pub mod macro_internal {
 }
 use smithay_client_toolkit::{
     reexports::{
-        calloop::{EventLoop, Mode, PostAction, generic::Generic},
+        calloop::{
+            EventLoop, Interest, LoopHandle, Mode,
+            PostAction::{self, Continue},
+            generic::Generic,
+        },
         client::{QueueHandle, protocol::wl_surface::WlSurface},
     },
     shell::xdg::popup::Popup,
 };
-use std::{error::Error, os::fd::OwnedFd};
+use std::{
+    collections::HashMap,
+    error::Error,
+    io::Write,
+    os::{fd::OwnedFd, unix::net::UnixListener},
+    rc::Rc,
+};
 use tracing::{Level, span, trace, warn};
 
-use crate::{configure::PopupCore, slint_adapter::SpellSkiaWinAdapter, wayland_adapter::SpellWin};
+use crate::{
+    configure::PopupCore,
+    slint_adapter::SpellSkiaWinAdapter,
+    vault::{DbusSignalEvent, IpcEvent, Observer, WifiEvent},
+    wayland_adapter::SpellWin,
+};
 
 /// This trait is implemented upon slint generated windows to enable IPC handling
 pub trait IpcController {
@@ -101,6 +117,12 @@ pub trait SpellAssociatedNew: std::fmt::Debug {
         span!(Level::INFO, "unnamed-widget")
     }
 
+    /// Retrive the loophandle;
+    fn get_handle(&self) -> Option<LoopHandle<'static, SpellWin>> {
+        return None;
+    }
+
+    // TODO: Redundent in most cases, can be removed for something better.
     /// Internal method used to specify when to eliminate the event loop.
     fn is_locked(&self) -> bool {
         true
@@ -132,7 +154,7 @@ pub trait PopupSlint {
 
 /// event loop function internally used by [`cast_spell`] for single widget setups.
 /// Not to be used by end user,
-pub fn cast_spell_inner<S: SpellAssociatedNew>(mut waywindow: S) -> Result<(), Box<dyn Error>> {
+pub fn cast_spell_lock<S: SpellAssociatedNew>(mut waywindow: S) -> Result<(), Box<dyn Error>> {
     let span = waywindow.get_span();
     let _gaurd = span.enter();
     trace!("{:?}", &waywindow);
@@ -142,13 +164,135 @@ pub fn cast_spell_inner<S: SpellAssociatedNew>(mut waywindow: S) -> Result<(), B
     Ok(())
 }
 
+#[derive(Default)]
+pub struct Registry {
+    ipc_listeners: HashMap<
+        String,
+        Box<dyn Observer<IpcEvent, ResultOutput = String, ErrorOutput = Box<dyn Error>>>,
+    >,
+    wifi_listeners:
+        Vec<Box<dyn Observer<WifiEvent, ResultOutput = (), ErrorOutput = Box<dyn Error>>>>,
+    notification_center: Option<(
+        String,
+        Box<dyn Observer<DbusSignalEvent, ResultOutput = (), ErrorOutput = Box<dyn Error>>>,
+    )>,
+}
+
+impl Registry {
+    pub fn add_ipc_listener(
+        &mut self,
+        name: String,
+        listener: Box<dyn Observer<IpcEvent, ResultOutput = String, ErrorOutput = Box<dyn Error>>>,
+    ) {
+        self.ipc_listeners.insert(name, listener);
+    }
+}
+
+struct MasterEventLoop {
+    windows: Vec<Box<dyn SpellAssociatedNew>>,
+}
+
 /// event loop function internally used by [`cast_spell`] for multiple widget setups.
 /// Not to be used by end user.
 pub fn cast_spells_new(
-    mut windows: Vec<Box<dyn SpellAssociatedNew>>,
+    mut windows: Vec<SpellWin>,
+    registry: Option<Registry>,
 ) -> Result<(), Box<dyn Error>> {
+    let Registry {
+        mut ipc_listeners,
+        wifi_listeners,
+        notification_center,
+    } = registry.unwrap_or_default();
+
     let mut event_loop = EventLoop::try_new().unwrap();
     let handle = event_loop.handle();
+
+    // Setting the IPC capabilities
+    for win in windows.iter_mut() {
+        let ui_ipc = if ipc_listeners.contains_key(win.layer_name.as_str()) {
+            ipc_listeners.remove(win.layer_name.as_str())
+        } else {
+            None
+        };
+
+        let socket_path = format!("/tmp/{}_ipc.sock", win.layer_name);
+        let _ = std::fs::remove_file(&socket_path);
+
+        let listener = std::os::unix::net::UnixListener::bind(&socket_path)?;
+        let listener_clone = listener.try_clone().unwrap();
+
+        listener.set_nonblocking(true)?;
+        win.ipc_listener = Some(listener_clone);
+
+        let _ = win.get_handler().0.insert_source(
+            Generic::new(listener, Interest::READ, Mode::Level),
+            move |_, _, data| {
+                loop {
+                    match data.ipc_listener.as_ref().unwrap().accept() {
+                        Ok((mut stream, _addr)) => {
+                            let mut request = String::new();
+
+                            if let Err(_) = std::io::Read::read_to_string(&mut stream, &mut request)
+                            {
+                                warn!("Couldn't read CLI stream");
+                            }
+
+                            let (operation, command_args) =
+                                request.split_once(" ").unwrap_or((request.trim(), ""));
+                            let (command, args) = command_args
+                                .split_once(" ")
+                                .unwrap_or((command_args.trim(), ""));
+
+                            match operation {
+                                "hide" => data.hide(),
+                                "show" => data.show_again(),
+                                _ => {
+                                    if let Some(ui_ipc) = ui_ipc.as_ref() {
+                                        match operation {
+                                            "update" => {
+                                                let _ =
+                                                    ui_ipc.process_message(IpcEvent::ChangeVal {
+                                                        key: command.to_string(),
+                                                        val: args.to_string(),
+                                                    });
+                                            }
+                                            "look" => {
+                                                if let Ok(return_value) =
+                                                    ui_ipc.process_message(IpcEvent::GetType {
+                                                        key: command.to_string(),
+                                                    })
+                                                    && let Err(_) =
+                                                        stream.write_all(return_value.as_bytes())
+                                                {
+                                                    warn!("Couldn't send back return type");
+                                                }
+                                            }
+                                            comm => {
+                                                let _ = ui_ipc.process_message(
+                                                    IpcEvent::CustomCommand {
+                                                        command: comm.to_string(),
+                                                    },
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                        Err(e) => {
+                            warn!("Error Reading Socket: {e}");
+                            break;
+                        }
+                    }
+                }
+
+                Ok(Continue)
+            },
+        );
+    }
+
+    // Setting the UI eventloop calls in the master event loop.
     for (id, win) in windows.iter().enumerate() {
         let inner_handle = win.get_fd_owned();
         let span = win.get_span().clone();
@@ -179,7 +323,11 @@ pub fn cast_spells_new(
         }
     }
 
-    event_loop.run(None, &mut windows, |_| {})?;
+    let mut wins: Vec<Box<dyn SpellAssociatedNew>> = windows
+        .into_iter()
+        .map(|x| Box::new(x) as Box<dyn SpellAssociatedNew>)
+        .collect();
+    event_loop.run(None, &mut wins, |_| {})?;
     Ok(())
 }
 

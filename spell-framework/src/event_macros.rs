@@ -95,17 +95,6 @@ macro_rules! generate_widgets {
                     }
                 }
 
-                // impl $crate::SpellAssociatedNew for [<$slint_win Spell>] {
-                    // fn on_call(
-                        // &mut self,
-                    // ) -> Result<(), Box<dyn std::error::Error>> {
-                      // self.way.on_call()
-                    // }
-                    // fn get_span(&self) -> $crate::macro_internal::Span {
-                        // self.way.get_span()
-                    // }
-                // }
-
                 impl std::ops::Deref for [<$slint_win Spell>] {
                     type Target = [<$slint_win>];
                     fn deref(&self) -> &Self::Target {
@@ -120,41 +109,32 @@ macro_rules! generate_widgets {
 #[doc = include_str!("../docs/cast_spell.md")]
 #[macro_export]
 macro_rules! cast_spell {
-    // Single window (non-IPC)
+    // Single Window
     (
         $win:expr
         $(, notification: $noti:expr)?
+        $(, registry: $regis:expr)?
         $(,)?
     ) => {{
-        let (ui, mut way) = $win.parts();
+        let (ui, way) = $win.parts();
         let mut windows = Vec::new();
+        windows.push(way);
+
+        #[allow(unused_mut)]
+        let mut registry = None;
+
         $(
             let (ui_noti, mut way_noti) = $noti.parts();
             $crate::cast_spell!(@notification &way_noti, ui_noti);
             windows.push(Box::new(way_noti) as Box<dyn $crate::SpellAssociatedNew>);
+            windows.push(way_noti);
         )?
-        $crate::cast_spell!(@expand entry: way, ui);
-        windows.push(Box::new(way) as Box<dyn $crate::SpellAssociatedNew>);
-        $crate::cast_spells_new(windows)
-        // $crate::cast_spell!(@run x)
-    }};
-    // Single window (IPC)
-    (
-        ($win:expr, ipc)
-        $(, notification: $noti:expr)?
-        $(,)?
-    ) => {{
-        let (ui, mut way) = $win.parts();
-        let mut windows = Vec::new();
+
         $(
-            let (ui_noti, mut way_noti) = $noti.parts();
-            $crate::cast_spell!(@notification &way_noti, ui_noti);
-            windows.push(Box::new(way_noti) as Box<dyn $crate::SpellAssociatedNew>);
+            registry = Some($regis);
         )?
-        $crate::cast_spell!(@expand entry: (way, ipc), ui: ui );
-        windows.push(Box::new(way) as Box<dyn $crate::SpellAssociatedNew>);
-        $crate::cast_spells_new(windows)
-        // $crate::cast_spell!(@run x)
+
+        $crate::cast_spells_new(windows, registry)
     }};
 
     // Multiple windows (mixed IPC / non-IPC) (Defined individually)
@@ -168,30 +148,15 @@ macro_rules! cast_spell {
         $(
             let (ui_noti, mut way_noti) = $noti.parts();
             $crate::cast_spell!(@notification &way_noti, ui_noti);
-            windows.push(Box::new(way_noti) as Box<dyn $crate::SpellAssociatedNew>);
+            windows.push(way_noti);
         )?
         $(
             let (ui, mut way) = $crate::cast_spell!(@handle_entry $entry);
             _ui_handles.push(Box::new(ui));
-            windows.push(Box::new(way) as Box<dyn $crate::SpellAssociatedNew>);
+            windows.push(way);
         )+
         $crate::cast_spells_new(windows)
     }};
-
-    // Moved to next release, only for non -ipc scenarios
-    // // Multiple windows (mixed IPC / non-IPC) (Defined as non-ipc vector)
-    // Older Implementation needs updation
-    // (
-    //     windows: $windows:expr
-    //     $(, windows_ipc: $windows_ipc:expr)?
-    //     $(, Notification: $noti:expr)?
-    //     $(,)?
-    // ) => {{
-    //     $(
-    //         $crate::cast_spell!(@notification $noti);
-    //     )?
-    //     $crate::cast_spells_new(windows)
-    // }};
 
     (
         notification: $noti:expr
@@ -202,142 +167,10 @@ macro_rules! cast_spell {
         let (ui_noti, mut way_noti) = $noti.parts();
         $crate::cast_spell!(@notification &way_noti, ui_noti);
         windows.push(Box::new(way_noti) as Box<dyn $crate::SpellAssociatedNew>);
-        // $crate::cast_spell!(@expand entry: (way, ipc), ui: ui );
-        // windows.push(Box::new(way) as Box<dyn $crate::SpellAssociatedNew>);
         $crate::cast_spells_new(windows)
         // $crate::cast_spell!(@run x)
     }};
-    // INTERNAL EXPANSION RULES
-    // ==================================================
 
-    // IPC-enabled window
-    (
-        @expand
-        entry: ($way:expr, ipc),
-        ui: $ui: expr
-    ) => {
-        let socket_path = format!("/tmp/{}_ipc.sock", $way.layer_name);
-        let _ = std::fs::remove_file(&socket_path); // Cleanup old socket
-        let listener = std::os::unix::net::UnixListener::bind(&socket_path)?;
-        let listener_clone = listener.try_clone().unwrap();
-        listener.set_nonblocking(true)?;
-        $way.ipc_handler = Some(listener_clone);
-        let _ = $way.get_handler().0.insert_source(
-            $crate::macro_internal::Generic::new(listener, $crate::macro_internal::Interest::READ, $crate::macro_internal::Mode::Level),
-            move |_, _, data| {
-                loop {
-                    match data.ipc_handler.as_ref().unwrap().accept() {
-                        Ok((mut stream, _addr)) => {
-                            let mut request = String::new();
-                            // tracing::info!("new connection");
-                            if let Err(err) = std::io::Read::read_to_string(&mut stream, &mut request) {
-                                $crate::macro_internal::warn!("Couldn't read CLI stream");
-                            }
-                            let (operation, command_args) = request.split_once(" ").unwrap_or((request.trim(), ""));
-                            let (command, args) = command_args.split_once(" ").unwrap_or((command_args.trim(), ""));
-                            match operation {
-                                "hide" => data.hide(),
-                                "show" => data.show_again(),
-                                "update" => {
-                                    IpcController::change_val(& $ui, command, args);
-                                }
-                                "look"=> {
-                                    let returned_type = IpcController::get_type(& $ui,command);
-                                    if let Err(_) = stream.write_all(returned_type.as_bytes()) {
-                                        // warn!("Couldn't send back return type");
-                                    }
-                                }
-                                // TODO provide mechanism for custom calls from the below
-                                // matching.
-                                comm => {
-                                    IpcController::custom_command(& $ui, comm);
-                                }
-                            }
-                        }
-                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                            break; // drained all pending connections
-                        }
-                        Err(e) => {
-                            // tracing::warn!("Error Reading Socket: {e}");
-                            break;
-                        }
-                    }
-                }
-                Ok($crate::macro_internal::PostAction::Continue)
-            },
-        );
-    };
-    // Non-IPC window
-    (
-        @expand
-        entry: $way:expr,
-        $_ui: expr
-    ) => {
-        let socket_path = format!("/tmp/{}_ipc.sock",$way.layer_name);
-        let _ = std::fs::remove_file(&socket_path); // Cleanup old socket
-        let listener = std::os::unix::net::UnixListener::bind(&socket_path)?;
-        let listener_clone = listener.try_clone().unwrap();
-        listener.set_nonblocking(true)?;
-        $way.ipc_handler = Some(listener_clone);
-        let _ = $way.get_handler().0.insert_source(
-            $crate::macro_internal::Generic::new(listener, $crate::macro_internal::Interest::READ, $crate::macro_internal::Mode::Level),
-            move |_, _, data| {
-                loop {
-                    match data.ipc_handler.as_ref().unwrap().accept() {
-                        Ok((mut stream, _addr)) => {
-                            let mut request = String::new();
-                            // tracing::info!("new connection");
-                            if let Err(err) = std::io::Read::read_to_string(&mut stream, &mut request) {
-                                $crate::macro_internal::warn!("Couldn't read CLI stream");
-                            }
-                            let (operation, command_args) = request.split_once(" ").unwrap_or((request.trim(), ""));
-                            // These info statements doesn't seem to be working due to them running in the wrong space.
-                            $crate::macro_internal::info!("Operation:{}, command_args:{}", operation, command_args);
-                            let (command, args) = command_args.split_once(" ").unwrap_or((command_args.trim(), ""));
-                            $crate::macro_internal::info!("Operation:{}, Command {}, args: {}",operation, command, args);
-                            match operation {
-                                "hide" => data.hide(),
-                                "show" => data.show_again(),
-                                "update" => {}
-                                "look"=> {}
-                                _=> {}
-                            }
-                        }
-                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                            break; // drained all pending connections;
-                        }
-                        Err(e) => {
-                            panic!("Following error occured.{}",e);
-                        }
-                    }
-                }
-                Ok($crate::macro_internal::PostAction::Continue)
-            },
-        );
-    };
-
-    // Compile-time IPC dispatch for the multi-window arm.
-    // Both arms return (ui, way) so the caller can keep ui alive in the outer scope.
-    // For IPC: ui is moved into the event-loop closure, so clone it first and
-    // return the original handle to the caller.
-    (@handle_entry ($combowin:expr, ipc)) => {{
-        let (ui, mut way) = $combowin.parts();
-        // let _ui_for_closure = ui.clone();
-        $crate::cast_spell!(@expand entry: (way, ipc), ui: ui);
-        (String::from(""), way)
-    }};
-    (@handle_entry $combowin:expr) => {{
-        let (ui, mut way) = $combowin.parts();
-        $crate::cast_spell!(@expand entry: way, ui);
-        (ui, way)
-    }};
-
-    (@parts win: ($combowin:expr , ipc)) => {{
-        ($combowin.parts(), true)
-    }};
-    (@parts win: $combowin:expr) => {{
-        ($combowin.parts(), false)
-    }};
     // Notification Logic
     (@notification $noti:expr, $ui_noti: expr) => {
         // runs ONCE
@@ -346,7 +179,7 @@ macro_rules! cast_spell {
     };
 
     (@run $way:expr) => {
-        $crate::cast_spell_inner($way)
+        $crate::cast_spell_lock($way)
     };
 
     // SpellLock Locking

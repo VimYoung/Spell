@@ -10,6 +10,7 @@
 //! Current it provides three main functionalities, namely notification management
 //! interface via [`NotificationManager`]
 use crate::vault::application::desktop_entry_extracter;
+pub use ipc::IpcEvent;
 pub use mpris;
 pub use notification_manager::set_notification;
 pub use rust_fuzzy_search::fuzzy_search_best_n;
@@ -19,9 +20,18 @@ use std::{
     path::{Component, Path, PathBuf},
     sync::OnceLock,
 };
+pub use wifi::WifiEvent;
 
 mod application;
+mod ipc;
 mod notification_manager;
+mod wifi;
+
+pub trait Observer<A> {
+    type ResultOutput;
+    type ErrorOutput;
+    fn process_message(&self, event: A) -> Result<Self::ResultOutput, Self::ErrorOutput>;
+}
 
 /// This public static is only set when a notification server instance is passed in
 /// [`cast_spell`](crate::cast_spell).

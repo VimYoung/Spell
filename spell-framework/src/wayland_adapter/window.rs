@@ -82,7 +82,7 @@ pub struct SpellWin {
     loop_handle: LoopHandle<'static, SpellWin>,
     signal: LoopSignal,
     /// UnixListener storing remote instructions from CLI.
-    pub ipc_handler: Option<UnixListener>,
+    pub ipc_listener: Option<UnixListener>,
     /// Name of widget's layer.
     pub layer_name: String,
     /// Span required for proper logging.
@@ -153,7 +153,7 @@ impl SpellWin {
             adapter: None,
             loop_handle: event_loop.handle(),
             signal: event_loop.get_signal(),
-            ipc_handler: None,
+            ipc_listener: None,
             queue: qh.clone(),
             buffer: None,
             states: States {
