@@ -1,3 +1,5 @@
+//! Application entry related objects and functions.
+
 use crate::vault::AppData;
 use core::panic;
 use std::{

@@ -1,3 +1,4 @@
+//! Module containing Ipc Event implementation.
 use std::{collections::HashMap, error::Error, io::Write};
 
 use calloop::{Interest, Mode, PostAction::Continue, generic::Generic};

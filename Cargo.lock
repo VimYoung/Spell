@@ -4287,7 +4287,7 @@ dependencies = [
 
 [[package]]
 name = "spell-framework"
-version = "1.0.6"
+version = "1.0.7"
 dependencies = [
  "calloop",
  "calloop-wayland-source",

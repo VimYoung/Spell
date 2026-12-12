@@ -1,28 +1,48 @@
+//! Wifi related events, actions and structs
 use calloop::{LoopHandle, stream::StreamSource};
 use nmrs::{NetworkManager, SettingsChange, WifiSecurity};
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
+use tokio::runtime::Runtime;
 use tracing::{info, warn};
 
 use crate::{MasterEventLoop, actions::AsyncEvent};
 
+/// Wifi events called by spell backend
 #[derive(Clone)]
 pub enum WifiEvent {
+    /// Updated wifi list
     Networks(Vec<WifiData>, i32),
+    /// Change in access points
     AccessPointsChanged,
-    DeviceChanged { interface: Option<String> },
+    /// Device changed
+    DeviceChanged {
+        /// Name of the concerned interface
+        interface: Option<String>,
+    },
+    /// Active connection changed
     ActiveConnectionsChanged,
+    /// Wireless connection enabled
     WirelessEnabledChanged,
+    /// Settings of connections and networks change
     SettingsChanged(SettingsChange),
+    /// Connectivity changed
     ConnectivityChanged,
+    /// Network manager is restarted
     NetworkManagerRestarted,
+    /// Network event that is not yet dealt with
     Unknown,
 }
 
+/// Struct representing actve wifi network information
 #[derive(Clone)]
 pub struct WifiData {
+    /// Status of network connection
     pub connection_status: ConnectionStatus,
+    /// Name of network
     pub name: String,
+    /// If the password input is yielding an error
     pub pass_error: bool,
+    /// Strength of the concerned network
     pub strength: f32,
 }
 
@@ -44,9 +64,14 @@ pub enum WifiAction {
 
 pub(crate) async fn initialise_network_manager(
     handle: LoopHandle<'static, MasterEventLoop>,
+    runtime: Arc<Runtime>,
 ) -> Result<AsyncEvent, Box<dyn std::error::Error>> {
     let nm = NetworkManager::new().await?;
-    let source = StreamSource::new(nm.network_events().await?)?;
+    let network_events = {
+        let _runtime_guard = runtime.enter();
+        nm.network_events().await?
+    };
+    let source = StreamSource::new(network_events)?;
     let _ = handle.insert_source(source, |event, _, data| {
         if let Some(network_event) = event {
             match network_event {
@@ -75,7 +100,8 @@ pub(crate) async fn initialise_network_manager(
                         }
                     };
                     for observer in data.wifi_listeners.iter() {
-                        observer.process_message(wifi_event.clone());
+                        // TODO: Handle this error properly
+                        let _ = observer.process_message(wifi_event.clone());
                     }
                 }
                 Err(_) => warn!("Message disrupted due to ConnectionError"),

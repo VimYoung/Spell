@@ -1,6 +1,7 @@
 use calloop::{LoopHandle, futures::Scheduler};
 use nmrs::NetworkManager;
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
+use tokio::runtime::Runtime;
 use tokio::sync::mpsc::UnboundedSender;
 use tracing::warn;
 
@@ -33,6 +34,7 @@ pub(crate) struct ActionHandler {
     noti_tx: Option<UnboundedSender<DbusSignalEvent>>,
     scheduler: Option<Scheduler<Result<AsyncEvent, Box<dyn std::error::Error>>>>,
     pub(crate) network_manager: Option<Rc<NetworkManager>>,
+    tokio_runtime: Option<Arc<Runtime>>,
     handle: LoopHandle<'static, MasterEventLoop>,
 }
 
@@ -40,12 +42,14 @@ impl ActionHandler {
     pub(crate) fn new(
         noti_tx: Option<UnboundedSender<DbusSignalEvent>>,
         scheduler: Option<Scheduler<Result<AsyncEvent, Box<dyn std::error::Error>>>>,
+        tokio_runtime: Option<Arc<Runtime>>,
         handle: LoopHandle<'static, MasterEventLoop>,
     ) -> Self {
         ActionHandler {
             noti_tx,
             scheduler,
             network_manager: None,
+            tokio_runtime,
             handle,
         }
     }
@@ -92,7 +96,12 @@ impl ActionHandler {
                 };
                 match msg {
                     AsyncAction::InitialiseNetworkInstance => {
-                        scheduler.schedule(initialise_network_manager(self.handle.clone()))?;
+                        let Some(runtime) = self.tokio_runtime.clone() else {
+                            warn!("Can't initialize NetworkManager without a Tokio runtime");
+                            return Ok(());
+                        };
+                        scheduler
+                            .schedule(initialise_network_manager(self.handle.clone(), runtime))?;
                     }
                     AsyncAction::NetworkAction(wifi_action) => {
                         let Some(nm) = self.network_manager.clone() else {

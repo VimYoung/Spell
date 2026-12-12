@@ -70,7 +70,9 @@ use smithay_client_toolkit::{
     reexports::client::{QueueHandle, protocol::wl_surface::WlSurface},
     shell::xdg::popup::Popup,
 };
+use std::sync::Arc;
 use std::{error::Error, os::fd::OwnedFd};
+use tokio::runtime::Runtime;
 use tokio::sync::mpsc::UnboundedSender;
 use tracing::{Level, span, trace, warn};
 
@@ -165,11 +167,12 @@ impl MasterEventLoop {
         wifi_listeners: Vec<
             Box<dyn Observer<WifiEvent, ResultOutput = (), ErrorOutput = Box<dyn Error>>>,
         >,
+        tokio_runtime: Option<Arc<Runtime>>,
         handle: LoopHandle<'static, MasterEventLoop>,
     ) -> Self {
         MasterEventLoop {
             windows,
-            message_handler: ActionHandler::new(noti_tx, scheduler, handle),
+            message_handler: ActionHandler::new(noti_tx, scheduler, tokio_runtime, handle),
             wifi_listeners,
         }
     }
@@ -208,7 +211,13 @@ pub fn cast_spells_new(
 
     // Setting EventListener for wifi and bluetooth observers
     let mut sx = None;
+    let mut tokio_runtime = None;
     if !wifi_listeners.is_empty() {
+        tokio_runtime = Some(Arc::new(
+            tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()?,
+        ));
         let (executor, scheduler) =
             futures::executor::<Result<AsyncEvent, Box<dyn std::error::Error>>>().unwrap();
         sx = Some(scheduler);
@@ -278,6 +287,7 @@ pub fn cast_spells_new(
         noti_tx,
         sx,
         wifi_listeners,
+        tokio_runtime,
         event_loop.handle().clone(),
     );
     event_loop.run(None, &mut master_event_loop, |_| {})?;

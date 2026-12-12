@@ -1,3 +1,4 @@
+//! Notification related objects like actions, events and structs.
 use crate::{vault::Observer, wayland_adapter::SpellWin};
 use calloop::channel::{self, Sender};
 use std::{cmp::Ordering, collections::HashMap};

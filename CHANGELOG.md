@@ -1,4 +1,16 @@
-# 1.0.6 (16-07-29)
+# 1.0.7 (26-12-12)
+
+Changes:
+
+1. Addition of master event loop to reduce CPU usage when the UI is idle.
+2. Revamped IPC, wifi and notification interface into a unified observer trait.
+3. Addition of registry to explicitly add event listeners(observers).
+
+Note: This release doesn't contain all the updated and completed documentation as
+the wifi interface is yet to be optimised and changed accordingly if needed. For example
+usage of APIs, refer to young shell code.
+
+# 1.0.6 (26-07-29)
 
 Changes:
 

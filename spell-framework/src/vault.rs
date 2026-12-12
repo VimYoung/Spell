@@ -1,15 +1,33 @@
 //! `vault` contains the necessary utilities/APTs for various common tasks required
-//! when creating a custom shell. This includes apps, pipewire, PAM, Mpris etc
-//! among other things.
+//! when creating a custom shell. Here, "server" refers to spell backend and "client"
+//! refers to user of this crate.
 //!
 //! <div class="warning">
 //! For now, this module doesn't contain much utilities. As, more common methods
 //! are added, docs will expand to include examples and panic cases.
 //! </div>
 //!
-//! Current it provides three main functionalities, namely notification management
-//! interface via [`NotificationManager`]
-
+//! The vault has an [`Observer`] trait, the basic workflow for almost every
+//! interface is that each sub module of vault contains an `*Action` and `*Event`
+//! enum. This is to enable communicaiton between server and client.
+//!
+//! 1. **Server to client** : This communication happens through [`Observer`] trait
+//! implementation. It is to be implemented by slint's generated widgets and then
+//! be registered in the registry based on the requriement. registering an observer
+//! often involves type casting it to appropriate casted dyn Observer implemntation
+//! required by the registry.
+//! 2. **Client to server** : This communication happens through [`perform_action`](`crate::wayland_adapter::SpellWin::perform_action`)
+//! method of `SpellWin` and it's `WinHandle`. It is important to note that the
+//! action is only processed if there exists an active observer for that service
+//! in the current scope. It is because the spell backend is lazy and only initialise
+//! certain event listeners when there exists an observer.
+//!
+//! This sort of architecture is fruitful in various ways. For example for an audio
+//! based interface (coming soon), the widget can change the volume by calling
+//! an action but can also update it's own state when volume is updated by other
+//! applicaitons or means. This prevents frequent poll events and potential CPU
+//! cycle burns for trivial tasks. Explicit subscription base model let you swap
+//! a spell service with custom code if you want so.
 use crate::vault::{
     application::desktop_entry_extracter,
     ipc::IpcEvent,
@@ -32,15 +50,22 @@ pub mod ipc;
 pub mod notification;
 pub mod wifi;
 
+/// This trait implementation is used by vault modules to listen to events from
+/// the client
 pub trait Observer<A> {
+    /// Return value type of the Observer
     type ResultOutput;
+    /// Return Error type of the Observer
     type ErrorOutput;
+
+    /// Process incoming messages from the server, this function is called by spell
+    /// backend to fire the latest events.
     fn process_message(&self, event: A) -> Result<Self::ResultOutput, Self::ErrorOutput>;
 }
 
 /// Registry is the struct which stores all the listeners for a particular service
-/// defined in [`vault`]. It is used to manually subscriber an [`Observer`]
-/// trait implementation to concerned service.
+/// defined in `vault`. It is used to manually subscriber as a listener after
+/// implementing the concerned [`Observer`] trait variant.
 #[derive(Default)]
 pub struct Registry {
     pub(crate) ipc_listeners: HashMap<
@@ -72,6 +97,14 @@ impl Registry {
         nc: Box<dyn Observer<NotifyEvent, ResultOutput = (), ErrorOutput = NotiError>>,
     ) {
         self.notification_center = Some((name, nc));
+    }
+
+    /// Used to add wifi observers.
+    pub fn add_wifi_listener(
+        &mut self,
+        nm: Box<dyn Observer<WifiEvent, ResultOutput = (), ErrorOutput = Box<dyn Error>>>,
+    ) {
+        self.wifi_listeners.push(nm);
     }
 }
 
