@@ -40,10 +40,11 @@ impl PointerState {
         &mut self,
         mouse_cursor: &MouseCursorInner,
         queue: &QueueHandle<SpellWin>,
+        force: bool,
     ) {
         if let Some(serial) = self.last_cursor_enter_serial
             && let Some(pointer) = self.pointer.as_ref()
-            && *mouse_cursor != self.current_wayland_cursor
+            && (force || *mouse_cursor != self.current_wayland_cursor)
         {
             match mouse_cursor {
                 MouseCursorInner::BuiltIn(builtin_type) => {

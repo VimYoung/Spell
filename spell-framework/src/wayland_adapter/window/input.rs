@@ -106,7 +106,7 @@ impl PointerHandler for SpellWin {
     fn pointer_frame(
         &mut self,
         _conn: &Connection,
-        _qh: &QueueHandle<Self>,
+        qh: &QueueHandle<Self>,
         _pointer: &wl_pointer::WlPointer,
         events: &[PointerEvent],
     ) {
@@ -143,6 +143,11 @@ impl PointerHandler for SpellWin {
                             WindowEventDispatchResult::Rejected
                         });
                     self.states.pointer_state.last_cursor_enter_serial = Some(serial);
+                    self.states.pointer_state.update_cursor(
+                        &adapter.current_cursor.borrow(),
+                        qh,
+                        true,
+                    );
                     result
                 }
                 Leave { .. } => {

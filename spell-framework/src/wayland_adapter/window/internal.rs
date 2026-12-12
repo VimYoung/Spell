@@ -52,6 +52,7 @@ impl SpellWin {
             self.states.pointer_state.update_cursor(
                 &(*self.adapter.as_ref().unwrap().current_cursor.borrow()),
                 qh,
+                false,
             );
 
             let buffer = &self.buffer;
