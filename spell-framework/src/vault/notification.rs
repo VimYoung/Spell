@@ -1,5 +1,5 @@
 use crate::{vault::Observer, wayland_adapter::SpellWin};
-use smithay_client_toolkit::reexports::calloop::channel::{self, Sender};
+use calloop::channel::{self, Sender};
 use std::{cmp::Ordering, collections::HashMap};
 use tokio::sync::mpsc::UnboundedSender;
 use tracing::{info, warn};

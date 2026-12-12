@@ -9,24 +9,22 @@ use crate::{
         window,
     },
 };
+use calloop::{EventLoop, LoopHandle, LoopSignal};
+use calloop_wayland_source::WaylandSource;
 use i_slint_core::cursor::MouseCursorInner;
 use smithay_client_toolkit::{
     self as sctk,
     compositor::{CompositorState, Region},
     output::OutputState,
-    reexports::{
-        calloop::{self, EventLoop, LoopHandle, LoopSignal},
-        calloop_wayland_source::WaylandSource,
-        client::{
-            Connection, QueueHandle,
-            globals::registry_queue_init,
-            protocol::{
-                wl_keyboard::WlKeyboard,
-                wl_output::{self, WlOutput},
-                wl_shm,
-                wl_surface::WlSurface,
-                wl_touch::WlTouch,
-            },
+    reexports::client::{
+        Connection, QueueHandle,
+        globals::registry_queue_init,
+        protocol::{
+            wl_keyboard::WlKeyboard,
+            wl_output::{self, WlOutput},
+            wl_shm,
+            wl_surface::WlSurface,
+            wl_touch::WlTouch,
         },
     },
     registry::RegistryState,

@@ -7,6 +7,7 @@
 #![doc = include_str!("../docs/entry.md")]
 #![warn(missing_docs)]
 
+mod actions;
 mod configure;
 #[cfg(docsrs)]
 mod dummy_skia_docs;
@@ -18,6 +19,8 @@ mod skia_non_docs;
 pub mod slint_adapter;
 pub mod vault;
 pub mod wayland_adapter;
+
+pub use actions::{Action, AsyncAction, AsyncEvent};
 
 /// It contains related enums and struct which are used to manage,
 /// define and update various properties of a widget(viz a viz layer). You can import necessary
@@ -54,17 +57,17 @@ pub mod layer_properties {
 //
 //  TODO: Macro internal needs to be scraped
 pub mod macro_internal {
+    pub use calloop::{Interest, Mode, PostAction, generic::Generic};
     pub use paste::paste;
-    pub use smithay_client_toolkit::reexports::calloop::{
-        Interest, Mode, PostAction, generic::Generic,
-    };
     pub use tracing::{info, span::Span, warn};
 }
+use calloop::{
+    EventLoop, LoopHandle, Mode, PostAction,
+    futures::{self, Scheduler},
+    generic::Generic,
+};
 use smithay_client_toolkit::{
-    reexports::{
-        calloop::{EventLoop, LoopHandle, Mode, PostAction, generic::Generic},
-        client::{QueueHandle, protocol::wl_surface::WlSurface},
-    },
+    reexports::client::{QueueHandle, protocol::wl_surface::WlSurface},
     shell::xdg::popup::Popup,
 };
 use std::{error::Error, os::fd::OwnedFd};
@@ -72,12 +75,14 @@ use tokio::sync::mpsc::UnboundedSender;
 use tracing::{Level, span, trace, warn};
 
 use crate::{
+    actions::ActionHandler,
     configure::PopupCore,
     slint_adapter::SpellSkiaWinAdapter,
     vault::{
-        Registry,
+        Observer, Registry,
         ipc::set_ipc,
-        notification::{DbusSignalEvent, NotificationAction, set_notification},
+        notification::{DbusSignalEvent, set_notification},
+        wifi::WifiEvent,
     },
     wayland_adapter::SpellWin,
 };
@@ -145,65 +150,29 @@ pub fn cast_spell_lock<S: SpellAssociatedNew>(mut waywindow: S) -> Result<(), Bo
     Ok(())
 }
 
-struct ActionHandler {
-    noti_tx: Option<UnboundedSender<DbusSignalEvent>>,
-}
-
-impl ActionHandler {
-    fn new(noti_tx: Option<UnboundedSender<DbusSignalEvent>>) -> Self {
-        ActionHandler { noti_tx }
-    }
-
-    fn process_action(&self, action: Action) {
-        match action {
-            Action::NotificationMessage(msg) => match msg {
-                NotificationAction::CallClose { id, reason } => {
-                    if let Some(tx) = self.noti_tx.as_ref() {
-                        if let Err(err) = tx.send(DbusSignalEvent::NotificationClosed {
-                            id,
-                            reason: reason as u32,
-                        }) {
-                            warn!("Error in closing notification: {err}");
-                        }
-                    } else {
-                        warn!(
-                            "Can't send close message if no active spell notification center running alongside"
-                        );
-                    }
-                }
-                NotificationAction::ActionInvoked { id, action_key } => {
-                    if let Some(tx) = self.noti_tx.as_ref() {
-                        if let Err(err) = tx.send(DbusSignalEvent::ActionInvoked { id, action_key })
-                        {
-                            warn!("Error in invoking action: {err}");
-                        }
-                    } else {
-                        warn!(
-                            "Can't send action message if no active spell notification center running alongside"
-                        );
-                    }
-                }
-            },
-        }
-    }
-}
-
 struct MasterEventLoop {
     windows: Vec<SpellWin>,
     message_handler: ActionHandler,
+    wifi_listeners:
+        Vec<Box<dyn Observer<WifiEvent, ResultOutput = (), ErrorOutput = Box<dyn Error>>>>,
 }
 
 impl MasterEventLoop {
-    fn new(windows: Vec<SpellWin>, noti_tx: Option<UnboundedSender<DbusSignalEvent>>) -> Self {
+    fn new(
+        windows: Vec<SpellWin>,
+        noti_tx: Option<UnboundedSender<DbusSignalEvent>>,
+        scheduler: Option<Scheduler<Result<AsyncEvent, Box<dyn std::error::Error>>>>,
+        wifi_listeners: Vec<
+            Box<dyn Observer<WifiEvent, ResultOutput = (), ErrorOutput = Box<dyn Error>>>,
+        >,
+        handle: LoopHandle<'static, MasterEventLoop>,
+    ) -> Self {
         MasterEventLoop {
             windows,
-            message_handler: ActionHandler::new(noti_tx),
+            message_handler: ActionHandler::new(noti_tx, scheduler, handle),
+            wifi_listeners,
         }
     }
-}
-
-pub enum Action {
-    NotificationMessage(NotificationAction),
 }
 
 /// event loop function internally used by [`cast_spell`] for multiple widget setups.
@@ -211,7 +180,7 @@ pub enum Action {
 pub fn cast_spells_new(
     mut windows: Vec<SpellWin>,
     registry: Option<Registry>,
-) -> Result<(), Box<dyn Error>> {
+) -> Result<(), Box<dyn std::error::Error>> {
     let Registry {
         ipc_listeners,
         wifi_listeners,
@@ -237,16 +206,46 @@ pub fn cast_spells_new(
         }
     }
 
+    // Setting EventListener for wifi and bluetooth observers
+    let mut sx = None;
+    if !wifi_listeners.is_empty() {
+        let (executor, scheduler) =
+            futures::executor::<Result<AsyncEvent, Box<dyn std::error::Error>>>().unwrap();
+        sx = Some(scheduler);
+        handle.insert_source(
+            executor,
+            |result, _, data: &mut MasterEventLoop| match result {
+                Ok(event) => match event {
+                    AsyncEvent::Ok => {}
+                    AsyncEvent::NetworkInitialised(network_manager) => {
+                        data.message_handler.network_manager = Some(network_manager);
+                    }
+                    AsyncEvent::NetworkAction(wifi_event) => {
+                        for observer in data.wifi_listeners.iter() {
+                            // TODO: handle the error gracefully
+                            let _ = observer.process_message(wifi_event.clone());
+                        }
+                    }
+                    AsyncEvent::BluetoothAction(_) => todo!(),
+                },
+                Err(err) => {
+                    eprintln!("Received error when executing future: {}", err);
+                }
+            },
+        )?;
+        windows[0].perform_action(AsyncAction::InitialiseNetworkInstance.into());
+    }
+
+    if !wifi_listeners.is_empty() {
+        // handle.insert_source(StreamSource::new(stream), callback)
+    }
+
     // Setting the UI eventloop calls in the master event loop.
     for (id, win) in windows.iter().enumerate() {
         let inner_handle = win.get_fd_owned();
         let span = win.get_span().clone();
         let _ = handle.insert_source(
-            Generic::new(
-                inner_handle,
-                smithay_client_toolkit::reexports::calloop::Interest::READ,
-                Mode::Level,
-            ),
+            Generic::new(inner_handle, calloop::Interest::READ, Mode::Level),
             move |_, _, shared_data: &mut MasterEventLoop| {
                 span.in_scope(|| {
                     if let Err(error) = shared_data.windows[id].on_call() {
@@ -256,7 +255,8 @@ pub fn cast_spells_new(
 
                 // Flushing action messages.
                 for message in shared_data.windows[id].actions.drain(..) {
-                    shared_data.message_handler.process_action(message);
+                    // TODO: handle the error gracefully
+                    let _ = shared_data.message_handler.process_action(message);
                 }
                 Ok(PostAction::Continue)
             },
@@ -273,7 +273,13 @@ pub fn cast_spells_new(
         }
     }
 
-    let mut master_event_loop = MasterEventLoop::new(windows, noti_tx);
+    let mut master_event_loop = MasterEventLoop::new(
+        windows,
+        noti_tx,
+        sx,
+        wifi_listeners,
+        event_loop.handle().clone(),
+    );
     event_loop.run(None, &mut master_event_loop, |_| {})?;
     Ok(())
 }

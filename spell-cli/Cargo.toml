@@ -17,11 +17,11 @@ spell-framework = { path = "../spell-framework/" }
 zbus = "5.10.0"
 tokio = { version = "1.47.1", features = ["macros", "rt-multi-thread", "sync"] }
 futures-util = "0.3.31"
-zip = "8.6.0"
+zip = "9.9.0"
 
 [package.metadata.docs.rs]
 no-default-features = true
 features = ["docs-only"]
-
-[build-dependencies]
-slint-build = "1.17.1"
+#
+# [build-dependencies]
+# slint-build = "1.17.1"

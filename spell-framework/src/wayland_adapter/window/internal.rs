@@ -11,18 +11,13 @@ use crate::{
     configure::{HomeHandle, PopupConf, PopupCore, WindowConf},
     wayland_adapter::window::SpellWin,
 };
+use calloop::timer::{TimeoutAction, Timer};
 use slint::platform::WindowAdapter;
 use smithay_client_toolkit::{
     compositor::FrameCallbackData,
-    reexports::{
-        calloop::{
-            self,
-            timer::{TimeoutAction, Timer},
-        },
-        client::{
-            EventQueue, QueueHandle,
-            protocol::{wl_output, wl_region::WlRegion},
-        },
+    reexports::client::{
+        EventQueue, QueueHandle,
+        protocol::{wl_output, wl_region::WlRegion},
     },
     shell::{
         WaylandSurface,

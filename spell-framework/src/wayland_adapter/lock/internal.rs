@@ -1,15 +1,9 @@
-use slint::platform::{Key, WindowAdapter};
-use smithay_client_toolkit::{
-    compositor::FrameCallbackData,
-    reexports::{
-        calloop::{
-            self,
-            channel::{self, Channel},
-            timer::{TimeoutAction, Timer},
-        },
-        client::QueueHandle,
-    },
+use calloop::{
+    channel::{self, Channel},
+    timer::{TimeoutAction, Timer},
 };
+use slint::platform::{Key, WindowAdapter};
+use smithay_client_toolkit::{compositor::FrameCallbackData, reexports::client::QueueHandle};
 use tracing::warn;
 
 use crate::wayland_adapter::SpellLock;

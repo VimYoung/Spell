@@ -7,6 +7,11 @@ use crate::{
         lock::{self, wayland::SpellSlintLock},
     },
 };
+use calloop::{
+    EventLoop, LoopHandle, RegistrationToken,
+    channel::{self, Sender},
+};
+use calloop_wayland_source::WaylandSource;
 use i_slint_core::cursor::MouseCursorInner;
 use nonstick::{
     AuthnFlags, ConversationAdapter, Result as PamResult, Transaction, TransactionBuilder,
@@ -16,17 +21,10 @@ use smithay_client_toolkit::{
     self as sctk,
     compositor::CompositorState,
     output::{self, OutputState},
-    reexports::{
-        calloop::{
-            self, EventLoop, LoopHandle, RegistrationToken,
-            channel::{self, Sender},
-        },
-        calloop_wayland_source::WaylandSource,
-        client::{
-            Connection, QueueHandle,
-            globals::registry_queue_init,
-            protocol::{wl_keyboard::WlKeyboard, wl_shm, wl_touch::WlTouch},
-        },
+    reexports::client::{
+        Connection, QueueHandle,
+        globals::registry_queue_init,
+        protocol::{wl_keyboard::WlKeyboard, wl_shm, wl_touch::WlTouch},
     },
     registry::RegistryState,
     seat::{SeatState, pointer::cursor_shape::CursorShapeManager},

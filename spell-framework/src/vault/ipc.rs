@@ -1,8 +1,6 @@
 use std::{collections::HashMap, error::Error, io::Write};
 
-use smithay_client_toolkit::reexports::calloop::{
-    Interest, Mode, PostAction::Continue, generic::Generic,
-};
+use calloop::{Interest, Mode, PostAction::Continue, generic::Generic};
 use tracing::warn;
 
 use crate::{vault::Observer, wayland_adapter::SpellWin};

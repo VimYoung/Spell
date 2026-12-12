@@ -27,6 +27,7 @@ use std::{
 };
 
 pub mod application;
+pub mod bluetooth;
 pub mod ipc;
 pub mod notification;
 pub mod wifi;
