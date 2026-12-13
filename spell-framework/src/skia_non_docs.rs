@@ -239,9 +239,14 @@ impl SpellSkiaWinAdapterReal {
         self.window.dispatch_event_with_result(event)
     }
 
-    pub(crate) fn changed_scale_factor(&self, scale: u32) -> (Buffer, f32) {
-        let width: u32 = (self.size_original.width * scale + 60) / 120;
-        let height: u32 = (self.size_original.height * scale + 60) / 120;
+    pub(crate) fn changed_scale_factor(
+        &self,
+        logical_width: u32,
+        logical_height: u32,
+        scale: u32,
+    ) -> (Buffer, f32) {
+        let width: u32 = (logical_width * scale + 60) / 120;
+        let height: u32 = (logical_height * scale + 60) / 120;
         let scale_factor: f32 = scale as f32 / 120.0;
         self.scale_factor.set(scale_factor);
         self.size.set(PhysicalSize { width, height });

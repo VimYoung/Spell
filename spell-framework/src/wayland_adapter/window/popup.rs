@@ -272,7 +272,11 @@ impl FractionalScaleHandler for SpellXDGPopup {
             self.adapter.size.get().width as i32,
             self.adapter.size.get().height as i32,
         );
-        let (buffer, scale_factor) = self.adapter.changed_scale_factor(scale);
+        let (buffer, scale_factor) = self.adapter.changed_scale_factor(
+            self.adapter.size_original.width,
+            self.adapter.size_original.height,
+            scale,
+        );
         self.buffer = buffer;
         self.adapter
             .try_dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor })

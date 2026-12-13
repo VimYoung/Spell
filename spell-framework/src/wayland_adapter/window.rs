@@ -1,6 +1,6 @@
 use crate::{
     Action, PopupSlint, SpellAssociatedNew,
-    configure::{Dimension, HomeHandle, PopupConf, WindowConf, set_up_tracing},
+    configure::{HomeHandle, PopupConf, WindowConf, set_up_tracing},
     slint_adapter::{ADAPTERS, SpellLayerShell, SpellSkiaWinAdapter},
     wayland_adapter::{
         common::PointerState,
@@ -206,41 +206,11 @@ impl SpellWin {
                 None
             };
 
-        match window_conf.width {
-            Dimension::Pixel(x) => window_conf.evaluated_width = x,
-            Dimension::Full => {
-                window_conf.evaluated_width = output_info
-                    .as_ref()
-                    .expect("Output info couldn't be retrieved")
-                    .1 as u32
-            }
-            Dimension::Percentage(y) => {
-                window_conf.evaluated_width = output_info
-                    .as_ref()
-                    .expect("Output info couldn't be retrieved")
-                    .1 as u32
-                    * y
-                    / 100;
-            }
-        }
-
-        match window_conf.height {
-            Dimension::Pixel(x) => window_conf.evaluated_height = x,
-            Dimension::Full => {
-                window_conf.evaluated_height = output_info
-                    .as_ref()
-                    .expect("Output info couldn't be retrieved")
-                    .2 as u32
-            }
-            Dimension::Percentage(y) => {
-                window_conf.evaluated_height = output_info
-                    .as_ref()
-                    .expect("Output info couldn't be retrieved")
-                    .2 as u32
-                    * y
-                    / 100;
-            }
-        }
+        window_conf.evaluate_dimensions(
+            output_info
+                .as_ref()
+                .map(|(_, width, height)| (*width as u32, *height as u32)),
+        );
         win.config = window_conf.clone();
 
         info!(

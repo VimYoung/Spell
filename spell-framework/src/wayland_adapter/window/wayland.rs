@@ -1,7 +1,8 @@
+use crate::configure::Dimension;
 use crate::wayland_adapter::{fractional_scaling::FractionalScaleHandler, window::SpellWin};
 use slint::platform::WindowAdapter;
 use smithay_client_toolkit::{
-    compositor::CompositorHandler,
+    compositor::{CompositorHandler, Region},
     output::{OutputHandler, OutputState},
     reexports::{
         client::{
@@ -14,7 +15,6 @@ use smithay_client_toolkit::{
     registry_handlers,
     seat::{Capability, SeatHandler, SeatState, pointer::PointerData},
     shell::{
-        WaylandSurface,
         wlr_layer::{LayerShellHandler, LayerSurface, LayerSurfaceConfigure},
         xdg::{popup::PopupHandler, window::WindowHandler},
     },
@@ -253,33 +253,78 @@ impl FractionalScaleHandler for SpellWin {
         scale: u32,
     ) {
         info!("Scale factor changed, invoked from custom trait: {}", scale);
-        let width_old = self.adapter.as_ref().unwrap().size_original.width;
-        let height_old = self.adapter.as_ref().unwrap().size_original.height;
-        self.layer.as_ref().unwrap().wl_surface().damage_buffer(
-            0,
-            0,
-            self.adapter.as_ref().unwrap().size.get().width as i32,
-            self.adapter.as_ref().unwrap().size.get().height as i32,
+
+        let needs_monitor_size = matches!(
+            self.config.width,
+            Dimension::Full | Dimension::Percentage(_)
+        ) || matches!(
+            self.config.height,
+            Dimension::Full | Dimension::Percentage(_)
         );
-        let (buffer, scale_factor) = self.adapter.as_ref().unwrap().changed_scale_factor(scale);
+        let monitor_size = if needs_monitor_size {
+            let Some(monitor_name) = self.config.monitor_name.as_deref() else {
+                warn!("Cannot resize full/percentage window: no monitor is configured");
+                return;
+            };
+            self.states.output_state.outputs().find_map(|output| {
+                let info = self.states.output_state.info(&output)?;
+                if info.name.as_deref() != Some(monitor_name) {
+                    return None;
+                }
+                let (width, height) = info.logical_size?;
+                Some((u32::try_from(width).ok()?, u32::try_from(height).ok()?))
+            })
+        } else {
+            Some((0, 0))
+        };
+        let previous_size = (self.config.evaluated_width, self.config.evaluated_height);
+        if needs_monitor_size && monitor_size.is_none() {
+            warn!(
+                "Cannot recompute full/percentage dimensions: configured monitor '{}' has no logical size",
+                self.config.monitor_name.as_deref().unwrap_or_default()
+            );
+        } else {
+            self.config.evaluate_dimensions(monitor_size);
+        }
+
+        let logical_size_changed =
+            previous_size != (self.config.evaluated_width, self.config.evaluated_height);
+        let logical_width = self.config.evaluated_width;
+        let logical_height = self.config.evaluated_height;
+        let (buffer, scale_factor) = self.adapter.as_ref().unwrap().changed_scale_factor(
+            logical_width,
+            logical_height,
+            scale,
+        );
         self.buffer = Some(buffer);
-        self.adapter
-            .as_ref()
-            .unwrap()
+        let adapter = self.adapter.as_ref().unwrap();
+        adapter
             .try_dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor })
             .unwrap();
+        if logical_size_changed {
+            adapter
+                .try_dispatch_event(slint::platform::WindowEvent::Resized {
+                    size: slint::LogicalSize::new(logical_width as f32, logical_height as f32),
+                })
+                .unwrap();
+            self.input_region = Region::new(&self.states.compositor_state)
+                .expect("Failed to recreate input region");
+            self.input_region
+                .add(0, 0, logical_width as i32, logical_height as i32);
+            self.set_config_internal();
+        }
         self.viewport.as_ref().unwrap().set_source(
             0.,
             0.,
-            self.adapter.as_ref().unwrap().size.get().width.into(),
-            self.adapter.as_ref().unwrap().size.get().height.into(),
+            adapter.size.get().width.into(),
+            adapter.size.get().height.into(),
         );
 
         self.viewport
             .as_ref()
             .unwrap()
-            .set_destination(width_old as i32, height_old as i32);
-        self.adapter.as_ref().unwrap().request_redraw();
+            .set_destination(logical_width as i32, logical_height as i32);
+        adapter.request_redraw();
     }
 }
 

@@ -103,6 +103,30 @@ impl WindowConf {
     pub fn builder() -> WindowConfBuilder {
         WindowConfBuilder::default()
     }
+
+    pub(crate) fn evaluate_dimensions(&mut self, monitor_size: Option<(u32, u32)>) {
+        match self.width {
+            Dimension::Pixel(width) => self.evaluated_width = width,
+            Dimension::Full => {
+                self.evaluated_width = monitor_size.expect("Output info couldn't be retrieved").0;
+            }
+            Dimension::Percentage(percent) => {
+                self.evaluated_width =
+                    monitor_size.expect("Output info couldn't be retrieved").0 * percent / 100;
+            }
+        }
+
+        match self.height {
+            Dimension::Pixel(height) => self.evaluated_height = height,
+            Dimension::Full => {
+                self.evaluated_height = monitor_size.expect("Output info couldn't be retrieved").1;
+            }
+            Dimension::Percentage(percent) => {
+                self.evaluated_height =
+                    monitor_size.expect("Output info couldn't be retrieved").1 * percent / 100;
+            }
+        }
+    }
 }
 
 /// A builder method for [`WindowConf`].
