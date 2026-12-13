@@ -280,7 +280,6 @@ impl FractionalScaleHandler for SpellWin {
             .unwrap()
             .set_destination(width_old as i32, height_old as i32);
         self.adapter.as_ref().unwrap().request_redraw();
-        self.layer.as_ref().unwrap().commit();
     }
 }
 

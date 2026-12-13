@@ -163,11 +163,11 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-slint = { version = "1.14.1", features = ["live-preview", "renderer-software"] }
-spell-framework = "1.0.3"
+slint = { version = "1.19.1", features = ["live-preview", "renderer-software"] }
+spell-framework = "1.0.7"
 
 [build-dependencies]
-slint-build = "1.14.1"
+slint-build = "1.19.1"
 
 [patch.crates-io]
 slint = { git = "https://github.com/slint-ui/slint" }

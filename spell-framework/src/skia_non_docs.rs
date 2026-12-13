@@ -35,11 +35,16 @@ pub struct SkiaSoftwareBufferReal {
     pub primary_slot: RefCell<Slot>,
     pub pool: Rc<RefCell<SlotPool>>,
     pub last_dirty_region: RefCell<Option<DirtyRegion>>,
+    pub complete_redraw: Cell<u8>,
 }
 
 impl SkiaSoftwareBufferReal {
     fn refresh_buffer(&self, width: i32, height: i32) -> Buffer {
         let stride = width * 4;
+        if let Err(err) = self.pool.borrow_mut().resize((width * height * 4) as usize) {
+            warn!("Error resizing slot pool: {err}");
+        }
+        self.complete_redraw.set(0);
         let (buffer, _raw_canvas) = self
             .pool
             .borrow_mut()
@@ -101,7 +106,7 @@ impl RenderBuffer for SkiaSoftwareBufferReal {
             width,
             height,
             skia_safe::ColorType::BGRA8888,
-            1,
+            self.complete_redraw.replace(1),
             self.primary_slot.borrow_mut().canvas(pool).unwrap(),
         )
         .unwrap();
@@ -118,8 +123,6 @@ use i_slint_renderer_skia::{SkiaRenderer, SkiaSharedContext, software_surface::S
 /// adapter internally uses [Skia](https://skia.org/) 2D graphics library for rendering.
 pub struct SpellSkiaWinAdapterReal {
     pub(crate) window: Window,
-    // TODO size is no longer required to be in cell as it is never modified
-    // and scaling is handled on the end of wayland only.
     pub(crate) size: Cell<PhysicalSize>,
     pub(crate) size_original: PhysicalSize,
     pub(crate) renderer: SkiaRenderer,
@@ -163,7 +166,7 @@ impl WindowAdapter for SpellSkiaWinAdapterReal {
     }
 
     fn set_size(&self, size: slint::WindowSize) {
-        info!("Set_size is called");
+        info!("set_size is called: {size:?}");
         self.size.set(size.to_physical(self.scale_factor.get()));
         self.window
             .dispatch_event(slint::platform::WindowEvent::Resized {
@@ -192,6 +195,7 @@ impl SpellSkiaWinAdapterReal {
             primary_slot,
             pool,
             last_dirty_region: Default::default(),
+            complete_redraw: Cell::new(1),
         });
         let renderer = SkiaRenderer::new_with_surface(
             &SkiaSharedContext::default(),
@@ -236,8 +240,8 @@ impl SpellSkiaWinAdapterReal {
     }
 
     pub(crate) fn changed_scale_factor(&self, scale: u32) -> (Buffer, f32) {
-        let width: u32 = (self.size.get().width * scale + 60) / 120;
-        let height: u32 = (self.size.get().height * scale + 60) / 120;
+        let width: u32 = (self.size_original.width * scale + 60) / 120;
+        let height: u32 = (self.size_original.height * scale + 60) / 120;
         let scale_factor: f32 = scale as f32 / 120.0;
         self.scale_factor.set(scale_factor);
         self.size.set(PhysicalSize { width, height });
