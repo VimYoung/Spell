@@ -253,18 +253,15 @@ impl FractionalScaleHandler for SpellWin {
         scale: u32,
     ) {
         info!("Scale factor changed, invoked from custom trait: {}", scale);
-        let width_old = self.adapter.as_ref().unwrap().size_original.get().width;
-        let height_old = self.adapter.as_ref().unwrap().size_original.get().height;
+        let width_old = self.adapter.as_ref().unwrap().size_original.width;
+        let height_old = self.adapter.as_ref().unwrap().size_original.height;
         self.layer.as_ref().unwrap().wl_surface().damage_buffer(
             0,
             0,
             self.adapter.as_ref().unwrap().size.get().width as i32,
             self.adapter.as_ref().unwrap().size.get().height as i32,
         );
-        let (buffer, width, height, scale_factor) =
-            self.adapter.as_ref().unwrap().changed_scale_factor(scale);
-        self.config.evaluated_width = width;
-        self.config.evaluated_height = height;
+        let (buffer, scale_factor) = self.adapter.as_ref().unwrap().changed_scale_factor(scale);
         self.buffer = Some(buffer);
         self.adapter
             .as_ref()

@@ -264,18 +264,15 @@ impl FractionalScaleHandler for SpellXDGPopup {
             scale
         );
         // FIXME: Make use of this for proper scaling implementation.
-        let _width_old = self.adapter.size_original.get().width;
-        let _height_old = self.adapter.size_original.get().height;
+        let _width_old = self.adapter.size_original.width;
+        let _height_old = self.adapter.size_original.height;
         self.popup.wl_surface().damage_buffer(
             0,
             0,
             self.adapter.size.get().width as i32,
             self.adapter.size.get().height as i32,
         );
-        // FIXME: Make use of this for proper scaling implementation.
-        let (buffer, _width, _height, scale_factor) = self.adapter.changed_scale_factor(scale);
-        // self.width = width;
-        // self.height = height;
+        let (buffer, scale_factor) = self.adapter.changed_scale_factor(scale);
         self.buffer = buffer;
         self.adapter
             .try_dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor })

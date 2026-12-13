@@ -121,7 +121,7 @@ pub struct SpellSkiaWinAdapterReal {
     // TODO size is no longer required to be in cell as it is never modified
     // and scaling is handled on the end of wayland only.
     pub(crate) size: Cell<PhysicalSize>,
-    pub(crate) size_original: Cell<PhysicalSize>,
+    pub(crate) size_original: PhysicalSize,
     pub(crate) renderer: SkiaRenderer,
     pub(crate) buffer_slint: Rc<SkiaSoftwareBufferReal>,
     pub(crate) needs_redraw: Cell<bool>,
@@ -200,7 +200,7 @@ impl SpellSkiaWinAdapterReal {
         Rc::new_cyclic(|w: &Weak<Self>| Self {
             window: slint::Window::new(w.clone()),
             size: Cell::new(PhysicalSize { width, height }),
-            size_original: Cell::new(PhysicalSize { width, height }),
+            size_original: PhysicalSize { width, height },
             renderer,
             buffer_slint: buffer,
             scale_factor: Cell::new(1.),
@@ -235,7 +235,7 @@ impl SpellSkiaWinAdapterReal {
         self.window.dispatch_event_with_result(event)
     }
 
-    pub(crate) fn changed_scale_factor(&self, scale: u32) -> (Buffer, u32, u32, f32) {
+    pub(crate) fn changed_scale_factor(&self, scale: u32) -> (Buffer, f32) {
         let width: u32 = (self.size.get().width * scale + 60) / 120;
         let height: u32 = (self.size.get().height * scale + 60) / 120;
         let scale_factor: f32 = scale as f32 / 120.0;
@@ -246,8 +246,6 @@ impl SpellSkiaWinAdapterReal {
         (
             self.buffer_slint
                 .refresh_buffer(width as i32, height as i32),
-            width,
-            height,
             scale_factor,
         )
     }
